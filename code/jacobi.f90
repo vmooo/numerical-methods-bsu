@@ -1,18 +1,19 @@
 ! ------------------------------------------------------------------
 !  Метод вращений Якоби для симметричной матрицы A (n x n).
 !  Выбор ведущего элемента --- максимальный по модулю внедиагональный.
-!  Программа выводит итерации, собственные значения, собственные
-!  векторы и невязки.
+!  Программа выводит первые шаги, итерации, собственные значения,
+!  собственные векторы и невязки.
 ! ------------------------------------------------------------------
 program jacobi_demo
     implicit none
 
     integer, parameter :: dp = kind(1.0d0)
     integer, parameter :: n  = 4
-    real(dp) :: B(n,n), A(n,n), V(n,n)
+    real(dp) :: B(n,n), A0(n,n), A(n,n), V(n,n), lam(n)
     real(dp) :: eps, off, t, c, s, phi
     real(dp) :: app, aqq, apq, aip, aiq, vip, viq
-    integer  :: i, j, k, p, q, iter, maxit
+    real(dp) :: trace_a0, trace_lam
+    integer  :: i, j, p, q, iter, maxit
     logical  :: converged
 
     ! Демонстрационная матрица B из первого отчёта
@@ -21,19 +22,20 @@ program jacobi_demo
                   1.0_dp,  4.0_dp,   5.0_dp,   0.0_dp, &
                 -27.0_dp, -50.0_dp, -69.0_dp,  0.0_dp ], [n,n], order=[2,1])
 
-    ! Симметризация: A = (B + B^T)/2
-    A = 0.5_dp * (B + transpose(B))
+    ! Симметризация: A0 = (B + B^T)/2
+    A0 = 0.5_dp * (B + transpose(B))
+    A  = A0
 
-    write (*, '(a)') 'Исходная симметризованная матрица A = (B + B^T)/2:'
+    write (*, '(a)') 'Исходная симметризованная матрица A^(0) = (B + B^T)/2:'
     do i = 1, n
         write (*, '(4f12.5)') (A(i,j), j = 1, n)
     end do
 
     t = offdiag_norm2(A)
-    write (*, '(a, f12.5)') 't(A) = ', t
-    write (*, '(a, f12.5)') 'sqrt(t(A)) = ', sqrt(t)
+    write (*, '(a, f12.5)') 't(A^(0)) = ', t
+    write (*, '(a, f12.5)') 'sqrt(t(A^(0))) = ', sqrt(t)
 
-    ! Матрица собственных векторов
+    ! Матрица собственных векторов V = I
     V = 0.0_dp
     do i = 1, n
         V(i,i) = 1.0_dp
@@ -76,13 +78,11 @@ program jacobi_demo
         apq = A(p,q)
         if (abs(app - aqq) < 1.0e-300_dp) then
             phi = 0.25_dp * acos(-1.0_dp)
-            c = cos(phi)
-            s = sin(phi)
         else
             phi = 0.5_dp * atan(2.0_dp * apq / (app - aqq))
-            c = cos(phi)
-            s = sin(phi)
         end if
+        c = cos(phi)
+        s = sin(phi)
 
         ! Пересчёт матрицы A := U^T A U
         A(p,p) = c*c*app + 2.0_dp*c*s*apq + s*s*aqq
@@ -110,6 +110,19 @@ program jacobi_demo
 
         t = offdiag_norm2(A)
         write (*, '(i5, 2i3, 2f16.8)') iter, p, q, off, sqrt(t)
+
+        if (iter <= 2) then
+            write (*, '(a, i0, a, f10.6, a, f10.6, a, f10.6)') &
+                '  [Шаг ', iter, '] phi = ', phi, ', c = ', c, ', s = ', s
+            write (*, '(a, i0, a)') '  Матрица A^(', iter, '):'
+            do i = 1, n
+                write (*, '(4f12.5)') (A(i,j), j = 1, n)
+            end do
+        end if
+    end do
+
+    do i = 1, n
+        lam(i) = A(i,i)
     end do
 
     write (*, '(a)') ''
@@ -123,7 +136,7 @@ program jacobi_demo
     write (*, '(a)') ''
     write (*, '(a)') 'Собственные значения (диагональ A):'
     do i = 1, n
-        write (*, '(f16.10)') A(i,i)
+        write (*, '(f16.10)') lam(i)
     end do
 
     write (*, '(a)') ''
@@ -133,9 +146,17 @@ program jacobi_demo
     end do
 
     ! Проверки точности
+    trace_a0  = 0.0_dp
+    trace_lam = 0.0_dp
+    do i = 1, n
+        trace_a0  = trace_a0  + A0(i,i)
+        trace_lam = trace_lam + lam(i)
+    end do
+
     write (*, '(a)') ''
-    write (*, '(a, es12.4)') '||A V - V diag(A)||_F = ', residual_norm(A, V)
-    write (*, '(a, es12.4)') '||V^T V - I||_F       = ', orthogonality(V)
+    write (*, '(a, es12.4)') '||A0 V - V diag(lam)||_F = ', residual_norm(A0, V, lam)
+    write (*, '(a, es12.4)') '||V^T V - I||_F         = ', orthogonality(V)
+    write (*, '(a, f14.8, a, f14.8)') 'tr(A0) = ', trace_a0, ', sum(lam) = ', trace_lam
 
 contains
 
@@ -151,16 +172,19 @@ contains
         end do
     end function offdiag_norm2
 
-    pure function residual_norm(M, W) result(res)
-        real(dp), intent(in) :: M(:,:), W(:,:)
-        real(dp) :: res, sum2
+    pure function residual_norm(M, W, d) result(res)
+        real(dp), intent(in) :: M(:,:), W(:,:), d(:)
+        real(dp) :: res, sum2, val
         integer :: ii, jj, kk
         sum2 = 0.0_dp
         do jj = 1, size(M,1)
             do ii = 1, size(M,1)
+                val = 0.0_dp
                 do kk = 1, size(M,1)
-                    sum2 = sum2 + (M(ii,kk)*W(kk,jj) - W(ii,jj)*M(jj,jj))**2
+                    val = val + M(ii,kk) * W(kk,jj)
                 end do
+                val = val - W(ii,jj) * d(jj)
+                sum2 = sum2 + val**2
             end do
         end do
         res = sqrt(sum2)
